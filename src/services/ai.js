@@ -6,6 +6,8 @@
 // - Si no existe, se usa el modo fallback: respuestas empáticas variadas en
 //   español, para que la app sea plenamente funcional sin backend.
 
+import { isCrisis } from "./crisis";
+
 const PROXY_URL = import.meta.env.VITE_AI_PROXY_URL;
 
 // Prompt de sistema del acompañante (se envía al proxy; el proxy decide cómo
@@ -79,21 +81,6 @@ const REPLIES = {
   ],
 };
 
-// Frases que activan un mensaje de contención (sin tildes: se comparan con el
-// texto normalizado). Conservador: mejor ofrecer ayuda de más que de menos.
-const CRISIS_HINTS = [
-  "no quiero vivir",
-  "quiero morir",
-  "me quiero morir",
-  "quitarme la vida",
-  "suicid",
-  "hacerme dano",
-  "autolesion",
-  "acabar con todo",
-  "no puedo mas",
-  "mejor sin mi",
-];
-
 const CRISIS_REPLY =
   "Siento mucho que estés pasando por algo tan difícil, y gracias por decirlo. " +
   "No tienes que pasar por esto en soledad: habla con alguien de confianza o " +
@@ -121,8 +108,8 @@ const normalize = (s) =>
 // ("no estoy bien" no es una buena noticia; "no ha estado mal", sí).
 // Exportada para los tests.
 export function classify(text) {
+  if (isCrisis(text)) return "crisis";
   const t = normalize(text);
-  if (CRISIS_HINTS.some((h) => t.includes(h))) return "crisis";
   const words = t.match(/[a-zñ]+/g) || [];
   if (words.length <= 4 && /^(hola|buenas|hey|ey|buenos)\b/.test(t)) return "greeting";
   if (words.includes("gracias") && words.length <= 6) return "thanks";
