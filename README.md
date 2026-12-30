@@ -56,7 +56,11 @@ Son 8 `.mp3` en `public/sounds/`, con los nombres que pone en [`public/sounds/RE
 
 ### Chat con IA
 
-Sin configurar nada, el chat contesta con frases preparadas según el tono del mensaje. Para usar un modelo de verdad hay que poner `VITE_AI_PROXY_URL` apuntando a un backend propio (por ejemplo una Cloud Function). La clave de la API va en ese backend, nunca en el frontend.
+Las respuestas las escribe la función de Vercel [`api/chat.js`](api/chat.js) con Mistral Small 3.1 en Cloudflare Workers AI. Para activarla hay que poner en Vercel `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_API_TOKEN` (un token con permisos de Workers AI, lectura y edición). Nunca van con `VITE_` delante.
+
+- **Gratis:** el plan gratuito de Cloudflare da 10.000 "neuronas" al día para toda la app, unas 250 respuestas. Cada persona tiene 20 al día (contadas en `users/{uid}`, campos `aiDay` y `aiCount`).
+- **Sin IA:** sin las variables, si se acaba el cupo o si falla algo, el chat contesta con frases preparadas según el tono del mensaje. Los mensajes de crisis nunca se envían: reciben la respuesta fija con el 024 y el 112.
+- **En local:** con `npm run dev:emu`, `/api/chat` lo sirve la misma función. Para que conteste la IA de verdad, pon las dos variables en `.env.local`.
 
 ## Producción
 
@@ -67,8 +71,8 @@ npm run preview    # para probar la build en http://localhost:4173
 
 Está desplegada en Vercel (Vite, build `npm run build`, salida `dist`). Cosas a tener en cuenta:
 
-- Las variables del `.env` (`VITE_FIREBASE_*` y `VITE_AI_PROXY_URL` si se usa) hay que ponerlas también en Vercel, si no la app no conecta con Firebase.
-- [`vercel.json`](vercel.json) reescribe las rutas para que al recargar en `/stats` o `/profile` no dé 404.
+- Las variables del `.env` (`VITE_FIREBASE_*`) hay que ponerlas también en Vercel, si no la app no conecta con Firebase. Las de la IA (`CLOUDFLARE_*`) solo están en Vercel. `FIREBASE_AUTH_EMULATOR_HOST` y `FIRESTORE_EMULATOR_HOST` no deben estar nunca en Vercel.
+- [`vercel.json`](vercel.json) reescribe las rutas para que al recargar en `/stats` o `/profile` no dé 404, salvo `/api`, que son funciones.
 - El dominio de Vercel tiene que estar en los dominios autorizados de Firebase Authentication.
 
 ### Instalarla en el iPhone

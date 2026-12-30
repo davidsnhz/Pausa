@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { createRequire } from "module";
@@ -89,26 +89,65 @@ function availableSounds() {
   };
 }
 
-export default defineConfig({
-  plugins: [capacitorStubWhenAbsent(), re2jsStub(), availableSounds(), react(), tailwindcss()],
-  server: {
-    host: true,
-    port: 5173,
-  },
-  build: {
-    rolldownOptions: {
-      output: {
-        // Separa las librerías grandes en trozos propios: se cachean aparte y
-        // no se vuelven a descargar en cada despliegue si no cambian.
-        codeSplitting: {
-          groups: [
-            { name: "firebase", test: /node_modules[\\/]@?firebase[\\/]/, priority: 4 },
-            { name: "framer", test: /node_modules[\\/](framer-motion|motion-dom|motion-utils)[\\/]/, priority: 3 },
-            { name: "react", test: /node_modules[\\/](react|react-dom|react-router|scheduler)[\\/]/, priority: 2 },
-            { name: "vendor", test: /node_modules[\\/]/, priority: 1 },
-          ],
+// En desarrollo, /api/chat lo sirve la misma función que usa Vercel
+// (api/chat.js), para probar el chat entero en local. Sin las variables de
+// Cloudflare responde 503 y el chat usa sus respuestas preparadas.
+function apiInDev() {
+  return {
+    name: "pausa-api-in-dev",
+    configureServer(server) {
+      server.middlewares.use("/api/chat", async (req, res) => {
+        try {
+          const { POST } = await server.ssrLoadModule("/api/chat.js");
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const response = await POST(
+            new Request("http://localhost/api/chat", {
+              method: req.method,
+              headers: {
+                authorization: req.headers.authorization || "",
+                "content-type": req.headers["content-type"] || "",
+              },
+              body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
+            })
+          );
+          res.statusCode = response.status;
+          response.headers.forEach((value, key) => res.setHeader(key, value));
+          res.end(Buffer.from(await response.arrayBuffer()));
+        } catch (err) {
+          server.config.logger.error(`[api/chat] ${err?.stack || err}`);
+          res.statusCode = 500;
+          res.end();
+        }
+      });
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => {
+  // La función lee su configuración de process.env, como en Vercel.
+  Object.assign(process.env, loadEnv(mode, process.cwd(), ""));
+  return {
+    plugins: [capacitorStubWhenAbsent(), re2jsStub(), availableSounds(), apiInDev(), react(), tailwindcss()],
+    server: {
+      host: true,
+      port: 5173,
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          // Separa las librerías grandes en trozos propios: se cachean aparte y
+          // no se vuelven a descargar en cada despliegue si no cambian.
+          codeSplitting: {
+            groups: [
+              { name: "firebase", test: /node_modules[\\/]@?firebase[\\/]/, priority: 4 },
+              { name: "framer", test: /node_modules[\\/](framer-motion|motion-dom|motion-utils)[\\/]/, priority: 3 },
+              { name: "react", test: /node_modules[\\/](react|react-dom|react-router|scheduler)[\\/]/, priority: 2 },
+              { name: "vendor", test: /node_modules[\\/]/, priority: 1 },
+            ],
+          },
         },
       },
     },
-  },
+  };
 });

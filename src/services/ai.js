@@ -1,29 +1,20 @@
-// Adaptador de IA para el chat. Función principal: getAIReply(history).
+// Adaptador de IA para el chat. Función principal: getAIReply(history, user).
 //
-// - Si existe VITE_AI_PROXY_URL, se llama a ese endpoint propio (una Cloud
-//   Function de Firebase que a su vez habla con la API de Anthropic). La clave
-//   de la API está solo en el backend, nunca en el frontend.
-// - Si no existe, se usa el modo fallback: respuestas empáticas variadas en
-//   español, para que la app sea plenamente funcional sin backend.
+// - Las respuestas las escribe la función del servidor /api/chat (api/chat.js),
+//   con un modelo de IA en Cloudflare. Las claves y el prompt viven allí; desde
+//   aquí solo se manda la conversación con el token de la sesión.
+// - Si el servidor no está configurado, falla o se acaba el cupo del día, el
+//   chat contesta con respuestas preparadas según el tono del mensaje: la app
+//   funciona igual sin IA.
+// - Los mensajes que hablan de hacerse daño no se envían: reciben siempre la
+//   respuesta fija con el 024 y el 112.
 
-const PROXY_URL = import.meta.env.VITE_AI_PROXY_URL;
+import { isCrisis } from "./crisis";
 
-// Prompt de sistema del acompañante (se envía al proxy; el proxy decide cómo
-// usarlo con Anthropic). Se exporta por si el backend quiere reutilizarlo.
-export const SYSTEM_PROMPT =
-  "Eres el acompañante de Pausa, un diario personal. Hablas en español con " +
-  "calidez, cercanía y contención, con la sensibilidad de alguien con formación " +
-  "en escucha y apoyo emocional. Tu estilo: primero VALIDAS y reflejas lo que la " +
-  "persona siente para que se sienta comprendida; después puedes ofrecer una " +
-  "perspectiva amable, normalizar su experiencia o sugerir una herramienta " +
-  "sencilla (una respiración, un reencuadre, un pequeño paso concreto). NO " +
-  "respondas siempre con una pregunta: alterna reflexión, validación y apoyo, y " +
-  "solo a veces cierra con UNA pregunta abierta. Responde en 2-4 frases, humanas " +
-  "y concretas, sin tecnicismos. No das diagnósticos clínicos ni prescribes " +
-  "tratamiento, y recuerdas con naturalidad que Pausa acompaña pero no sustituye " +
-  "a un profesional de la salud mental. Si detectas crisis o riesgo, con " +
-  "delicadeza animas a apoyarse en alguien de confianza o a llamar a la línea 024 " +
-  "(España). Nunca juzgas.";
+// VITE_AI_PROXY_URL solo hace falta para apuntar a otro servidor (por ejemplo,
+// desde la app nativa, que no se sirve desde Vercel).
+const PROXY_URL = import.meta.env.VITE_AI_PROXY_URL || "/api/chat";
+const SERVER_TIMEOUT_MS = 25_000;
 
 // Respuestas del modo fallback (sin IA conectada). No entienden el mensaje,
 // pero sí su tono y su tema aproximados: así una buena noticia no recibe una
@@ -79,21 +70,6 @@ const REPLIES = {
   ],
 };
 
-// Frases que activan un mensaje de contención (sin tildes: se comparan con el
-// texto normalizado). Conservador: mejor ofrecer ayuda de más que de menos.
-const CRISIS_HINTS = [
-  "no quiero vivir",
-  "quiero morir",
-  "me quiero morir",
-  "quitarme la vida",
-  "suicid",
-  "hacerme dano",
-  "autolesion",
-  "acabar con todo",
-  "no puedo mas",
-  "mejor sin mi",
-];
-
 const CRISIS_REPLY =
   "Siento mucho que estés pasando por algo tan difícil, y gracias por decirlo. " +
   "No tienes que pasar por esto en soledad: habla con alguien de confianza o " +
@@ -121,8 +97,8 @@ const normalize = (s) =>
 // ("no estoy bien" no es una buena noticia; "no ha estado mal", sí).
 // Exportada para los tests.
 export function classify(text) {
+  if (isCrisis(text)) return "crisis";
   const t = normalize(text);
-  if (CRISIS_HINTS.some((h) => t.includes(h))) return "crisis";
   const words = t.match(/[a-zñ]+/g) || [];
   if (words.length <= 4 && /^(hola|buenas|hey|ey|buenos)\b/.test(t)) return "greeting";
   if (words.includes("gracias") && words.length <= 6) return "thanks";
@@ -156,65 +132,53 @@ function pickFallback(history) {
   return options[Math.floor(Math.random() * options.length)];
 }
 
-/**
- * Devuelve la respuesta de la IA para un historial de mensajes.
- * @param {{role: "user"|"ai", text: string}[]} history
- * @returns {Promise<string>}
- */
-export async function getAIReply(history) {
-  if (!PROXY_URL) {
-    // Pequeña latencia simulada para que aparezca el indicador de escribiendo.
-    await new Promise((r) => setTimeout(r, 700 + Math.random() * 600));
-    return pickFallback(history);
-  }
-
+// Respuesta de /api/chat, o null si no la hay (sin configurar, sin cupo, sin
+// conexión…): entonces el chat usa las respuestas preparadas.
+async function serverReply(history, user) {
+  if (!user) return null;
   try {
+    const token = await user.getIdToken();
     const res = await fetch(PROXY_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ system: SYSTEM_PROMPT, messages: history }),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ messages: history.slice(-30).map(({ role, text }) => ({ role, text })) }),
+      signal: AbortSignal.timeout(SERVER_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`Proxy respondió ${res.status}`);
+    if (!res.ok) return null; // 503 sin configurar o sin cupo, 429 límite del día…
     const data = await res.json();
-    // Se espera { reply: "..." }; si no, caemos al fallback.
-    return data.reply || pickFallback(history);
+    return typeof data?.reply === "string" && data.reply.trim() ? data.reply.trim() : null;
   } catch (err) {
-    console.warn("[Pausa] Error llamando al proxy de IA, usando fallback:", err);
-    return pickFallback(history);
+    console.warn("[Pausa] La IA no respondió, se usa una respuesta preparada:", err);
+    return null;
   }
 }
 
 /**
- * Genera un resumen breve del día a partir del historial del chat.
- * Sin proxy, produce un resumen local sencillo (primer mensaje del usuario).
+ * Devuelve la respuesta del acompañante para un historial de mensajes.
+ * @param {{role: "user"|"ai", text: string}[]} history
+ * @param {import("firebase/auth").User | null} user sesión actual (para el token)
+ * @returns {Promise<string>}
+ */
+export async function getAIReply(history, user) {
+  const started = Date.now();
+  const lastUser = [...history].reverse().find((m) => m.role === "user");
+  const reply = classify(lastUser?.text || "") === "crisis" ? null : await serverReply(history, user);
+  if (reply) return reply;
+  // Un mínimo de "escribiendo…" también para las respuestas preparadas.
+  const wait = 700 + Math.random() * 600 - (Date.now() - started);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  return pickFallback(history);
+}
+
+/**
+ * Resumen breve del día: el primer mensaje de la persona, recortado. No usa la
+ * IA para no gastar el cupo diario en algo que casi no se ve.
  * @param {{role: "user"|"ai", text: string}[]} history
  * @returns {Promise<string>}
  */
 export async function getChatSummary(history) {
   const firstUser = history.find((m) => m.role === "user");
   const base = firstUser?.text?.trim() || "";
-
-  if (!PROXY_URL) {
-    if (!base) return "";
-    return base.length > 90 ? base.slice(0, 87) + "…" : base;
-  }
-
-  try {
-    const res = await fetch(PROXY_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        system:
-          "Resume en una sola frase breve, cálida y en español el tema principal " +
-          "de esta conversación de diario. Sin comillas.",
-        messages: history,
-        mode: "summary",
-      }),
-    });
-    if (!res.ok) throw new Error(`Proxy respondió ${res.status}`);
-    const data = await res.json();
-    return data.reply || (base ? base.slice(0, 90) : "");
-  } catch {
-    return base ? base.slice(0, 90) : "";
-  }
+  if (!base) return "";
+  return base.length > 90 ? base.slice(0, 87) + "…" : base;
 }

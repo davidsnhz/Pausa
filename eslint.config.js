@@ -29,7 +29,7 @@ export default [
     },
   },
   {
-    files: ["*.{js,mjs}", "scripts/**/*.mjs", "public/sw.js"],
+    files: ["*.{js,mjs}", "scripts/**/*.mjs", "api/**/*.js", "test/**/*.js", "public/sw.js"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",

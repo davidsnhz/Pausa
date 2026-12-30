@@ -98,7 +98,7 @@ export default function Chat() {
       touchStreak(user.uid);
 
       // 2) Pedir respuesta a la IA.
-      const reply = await getAIReply(history);
+      const reply = await getAIReply(history, user);
       await addDoc(messagesCol, { role: "ai", text: reply, createdAt: serverTimestamp() });
 
       // 3) Actualizar el resumen del día en segundo plano (no hace esperar).

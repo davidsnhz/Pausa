@@ -62,6 +62,7 @@ export async function exportUserData(user) {
       ultimoCheckIn: p.lastCheckIn ?? null,
       terminosAceptados: p.termsVersion ?? null,
       terminosAceptadosEl: iso(p.termsAcceptedAt),
+      respuestasIA: p.aiDay ? { dia: p.aiDay, respuestas: p.aiCount ?? 0 } : null,
     },
     animos: moods.docs.map((d) => ({ fecha: d.id, emoji: d.data().emoji })),
     diario: chats.docs.map((chat, i) => ({

@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [{ "source": "/((?!assets/|sounds/).*)", "destination": "/index.html" }],
+  "rewrites": [{ "source": "/((?!api/|assets/|sounds/).*)", "destination": "/index.html" }],
+  "functions": {
+    "api/chat.js": { "maxDuration": 30 }
+  },
   "headers": [
     {
       "source": "/sw.js",
